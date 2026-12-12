@@ -1,0 +1,13 @@
+{
+  "name": "chatbot-aira-cf",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aira - chatbot teman ngobrol bergaya anime (teks & suara) untuk Cloudflare Pages",
+  "scripts": {
+    "dev": "wrangler pages dev public --compatibility-date=2025-01-01",
+    "deploy": "wrangler pages deploy public --project-name=chatbot-aira-cf"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
