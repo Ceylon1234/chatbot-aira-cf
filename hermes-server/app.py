@@ -50,7 +50,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
-HERMES_SUBPROCESS_TIMEOUT = float(os.getenv("HERMES_SUBPROCESS_TIMEOUT", "11"))
+HERMES_SUBPROCESS_TIMEOUT = float(os.getenv("HERMES_SUBPROCESS_TIMEOUT", "25"))
 HERMES_USE_CONTINUE = os.getenv("HERMES_USE_CONTINUE", "false").lower() in {"1", "true", "yes"}
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -117,6 +117,16 @@ def sqlite_fts5_supported() -> bool:
 
 def strip_for_speech(text: str) -> str:
     s = str(text or "")
+    # Buang baris metadata CLI hermes seperti "session_id: local-..." atau peringatan normalisasi model
+    cleaned_lines = []
+    for ln in s.splitlines():
+        st = ln.strip()
+        if re.match(r"^session_id\s*:", st, flags=re.IGNORECASE):
+            continue
+        if st.startswith("Normalized model ") or "Normalized model '" in st:
+            continue
+        cleaned_lines.append(ln)
+    s = "\n".join(cleaned_lines)
     s = re.sub(r"```[\s\S]*?```", " ", s)
     s = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", s)
     s = re.sub(r"[*_`#>~|]+", "", s)

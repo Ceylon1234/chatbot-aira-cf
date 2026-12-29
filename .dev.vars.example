@@ -22,4 +22,4 @@ ELEVENLABS_VOICE_ID=your_elevenlabs_voice_id
 # Kosongkan HERMES_API_URL jika ingin langsung memakai jalur Cloudflare AI Gateway.
 # HERMES_API_URL=https://your-instabox-or-tunnel-url
 # HERMES_API_SECRET=nilai_sama_dengan_HERMES_API_SECRET_di_instabox
-# HERMES_TIMEOUT_MS=13500
+# HERMES_TIMEOUT_MS=28000

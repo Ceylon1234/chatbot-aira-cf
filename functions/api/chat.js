@@ -9,7 +9,7 @@ const HISTORY_LIMIT = 16;
 const MAX_MESSAGE_LENGTH = 2000;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-const DEFAULT_HERMES_TIMEOUT_MS = 13500;
+const DEFAULT_HERMES_TIMEOUT_MS = 28000;
 
 const SYSTEM_INSTRUCTION = `Kamu adalah Aira, teman ngobrol perempuan yang hangat, lembut, dan empatik. Kamu bergaya karakter anime yang manis tapi tetap natural.
 
@@ -263,7 +263,7 @@ async function askHermes(env, user, sessionId, message, history, memory) {
 
   const timeoutRaw = Number(env.HERMES_TIMEOUT_MS || DEFAULT_HERMES_TIMEOUT_MS);
   const timeoutMs = Number.isFinite(timeoutRaw)
-    ? Math.min(Math.max(timeoutRaw, 3000), 25000)
+    ? Math.min(Math.max(timeoutRaw, 3000), 40000)
     : DEFAULT_HERMES_TIMEOUT_MS;
 
   const secret = cleanEnv(env, "HERMES_API_SECRET");
