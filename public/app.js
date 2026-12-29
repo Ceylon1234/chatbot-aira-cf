@@ -1,6 +1,9 @@
 /* Aira - frontend logic
- * - Chat teks + suara dua arah
+ * - Supabase Auth (Email + Password via REST API) & pemisahan data per user
+ * - Chat teks + suara dua arah (Web Speech API jeda 3 dtk + MediaRecorder fallback)
+ * - Auto-interrupt (stopAira + AbortController)
  * - Avatar PNGTuber: idle / listen / talk (lip-sync via Web Audio AnalyserNode)
+ * - Badge sumber mesin balasan (Hermes / Cloudflare Fallback)
  */
 (() => {
   "use strict";
@@ -17,21 +20,54 @@
   const resetBtn = $("resetBtn");
   const voiceToggle = $("voiceToggle");
   const statusText = $("statusText");
+  const enginePill = $("enginePill");
+  const enginePillText = $("enginePillText");
   const noticeEl = $("notice");
   const audioEl = $("ttsAudio");
   const avatarLayers = { idle: $("avatarIdle"), listen: $("avatarListen"), talk: $("avatarTalk") };
 
+  // Auth UI
+  const userBar = $("userBar");
+  const userAvatar = $("userAvatar");
+  const userNameEl = $("userName");
+  const logoutBtn = $("logoutBtn");
+  const authOverlay = $("authOverlay");
+  const authTitle = $("authTitle");
+  const tabLogin = $("tabLogin");
+  const tabRegister = $("tabRegister");
+  const authForm = $("authForm");
+  const nameField = $("nameField");
+  const authName = $("authName");
+  const authEmail = $("authEmail");
+  const authPassword = $("authPassword");
+  const pwToggle = $("pwToggle");
+  const authFeedback = $("authFeedback");
+  const authSubmit = $("authSubmit");
+
   // ---------- Konstanta & state ----------
-  const SESSION_KEY = "aira.session_id";
+  const AUTH_STORAGE_KEY = "aira.auth_session";
   const VOICE_KEY = "aira.voice_enabled";
   const GREETING = "Hai, aku Aira. Aku senang banget kamu mampir. Gimana kabarmu hari ini, mau cerita sesuatu sama aku?";
   const STATUS_LABEL = { idle: "Diam", listening: "Mendengarkan", thinking: "Berpikir", speaking: "Berbicara" };
   const AVATAR_FOR_STATE = { idle: "idle", listening: "listen", thinking: "idle", speaking: "idle" };
+  const ENGINE_LABEL = {
+    hermes: "Hermes",
+    "cloudflare-fallback": "Cloudflare Fallback",
+  };
+  const FALLBACK_REASON_LABEL = {
+    not_configured: "Hermes belum diatur",
+    timeout: "Hermes timeout",
+    unreachable: "Hermes sedang offline",
+    empty_reply: "Balasan Hermes kosong",
+  };
 
   const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   const canRecordAudio = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 
-  let sessionId = getOrCreateSessionId();
+  let publicConfig = null; // { supabaseUrl, supabaseAnonKey, hermesEnabled }
+  let authSession = loadStoredAuth(); // { access_token, refresh_token, expires_at, user }
+  let authMode = "login"; // "login" | "register"
+  let sessionId = "";
   let voiceEnabled = localStorage.getItem(VOICE_KEY) !== "0";
   let state = "idle";
   let busy = false; // sedang menunggu balasan Aira
@@ -45,13 +81,60 @@
     return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   }
 
-  function getOrCreateSessionId() {
-    let id = localStorage.getItem(SESSION_KEY);
+  function sessionStorageKey(userId) {
+    return `aira.session_id.${userId}`;
+  }
+
+  function getOrCreateUserSessionId(userId) {
+    const key = sessionStorageKey(userId);
+    let id = localStorage.getItem(key);
     if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
       id = generateId();
-      localStorage.setItem(SESSION_KEY, id);
+      localStorage.setItem(key, id);
     }
     return id;
+  }
+
+  function getDisplayName(user) {
+    if (!user) return "Teman";
+    const meta = user.user_metadata?.full_name || user.user_metadata?.name || "";
+    if (meta && String(meta).trim()) return String(meta).trim();
+    const email = String(user.email || "");
+    return email.split("@")[0] || "Teman";
+  }
+
+  function loadStoredAuth() {
+    try {
+      const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed?.access_token || !parsed?.user?.id) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveAuth(data) {
+    if (!data?.access_token || !data?.user?.id) return;
+    const expiresIn = Number(data.expires_in || 3600);
+    const expiresAt = data.expires_at ? Number(data.expires_at) : Math.floor(Date.now() / 1000) + expiresIn;
+    authSession = {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || "",
+      expires_at: expiresAt,
+      user: data.user,
+    };
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authSession));
+    sessionId = getOrCreateUserSessionId(authSession.user.id);
+    // Bersihkan key session_id publik lama bila masih ada
+    localStorage.removeItem("aira.session_id");
+  }
+
+  function clearAuth() {
+    authSession = null;
+    sessionId = "";
+    localStorage.removeItem(AUTH_STORAGE_KEY);
   }
 
   let noticeTimer;
@@ -68,6 +151,230 @@
 
   function scrollToBottom() {
     messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function setEngineBadge(engine, fallbackReason = null) {
+    if (!engine || !ENGINE_LABEL[engine]) {
+      enginePill.dataset.engine = "unknown";
+      enginePill.title = "Sumber mesin balasan terakhir";
+      enginePillText.textContent = publicConfig?.hermesEnabled ? "Siap (Hermes)" : "Mode Fallback";
+      return;
+    }
+    enginePill.dataset.engine = engine;
+    const label = ENGINE_LABEL[engine];
+    const reasonText = fallbackReason
+      ? FALLBACK_REASON_LABEL[fallbackReason] || `Fallback (${fallbackReason})`
+      : "";
+    enginePillText.textContent = engine === "hermes" ? "Memori: Hermes" : "Cloudflare Fallback";
+    enginePill.title = reasonText ? `${label} — ${reasonText}` : `Dijawab oleh ${label}`;
+  }
+
+  // ---------- Auth (Supabase Auth REST API) ----------
+  function showAuthFeedback(msg, isSuccess = false) {
+    authFeedback.textContent = msg;
+    authFeedback.classList.toggle("is-success", isSuccess);
+    authFeedback.hidden = false;
+  }
+  function clearAuthFeedback() {
+    authFeedback.hidden = true;
+    authFeedback.textContent = "";
+    authFeedback.classList.remove("is-success");
+  }
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    const isReg = mode === "register";
+    tabLogin.classList.toggle("is-active", !isReg);
+    tabLogin.setAttribute("aria-selected", String(!isReg));
+    tabRegister.classList.toggle("is-active", isReg);
+    tabRegister.setAttribute("aria-selected", String(isReg));
+    nameField.hidden = !isReg;
+    authTitle.textContent = isReg ? "Daftar Akun Aira" : "Masuk ke Ruang Aira";
+    authSubmit.textContent = isReg ? "Buat Akun" : "Masuk";
+    authPassword.setAttribute("autocomplete", isReg ? "new-password" : "current-password");
+    clearAuthFeedback();
+  }
+
+  function showAuthModal(feedbackMsg = "") {
+    appEl.classList.add("is-locked");
+    authOverlay.hidden = false;
+    userBar.hidden = true;
+    if (feedbackMsg) showAuthFeedback(feedbackMsg, false);
+    else clearAuthFeedback();
+    setTimeout(() => authEmail.focus({ preventScroll: true }), 40);
+  }
+
+  function hideAuthModal() {
+    authOverlay.hidden = true;
+    appEl.classList.remove("is-locked");
+    if (authSession?.user) {
+      const display = getDisplayName(authSession.user);
+      const email = String(authSession.user.email || "");
+      userAvatar.textContent = (display[0] || email[0] || "A").toUpperCase();
+      userNameEl.textContent = display;
+      userBar.title = email ? `${display} (${email})` : display;
+      userBar.hidden = false;
+    }
+  }
+
+  async function ensureConfig() {
+    if (publicConfig) return publicConfig;
+    const res = await fetch("/api/config", { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.supabaseUrl || !data.supabaseAnonKey) {
+      throw new Error(data.error || "Konfigurasi autentikasi server belum siap.");
+    }
+    publicConfig = data;
+    setEngineBadge(null);
+    return publicConfig;
+  }
+
+  function friendlyAuthError(msg) {
+    const m = String(msg || "").toLowerCase();
+    if (m.includes("invalid login credentials")) return "Email atau password salah. Coba periksa lagi ya.";
+    if (m.includes("email not confirmed")) return "Email belum dikonfirmasi. Cek kotak masuk atau matikan opsi Confirm email di Supabase.";
+    if (m.includes("user already registered") || m.includes("already been registered")) return "Email ini sudah terdaftar. Silakan pindah ke tab Masuk.";
+    if (m.includes("password") && m.includes("at least")) return "Password minimal 6 karakter.";
+    if (m.includes("rate limit")) return "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.";
+    return msg || "Gagal memproses akun. Coba lagi sebentar ya.";
+  }
+
+  async function supabaseAuthRequest(path, body = null, token = null) {
+    const cfg = await ensureConfig();
+    const headers = {
+      apikey: cfg.supabaseAnonKey,
+      "Content-Type": "application/json",
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${cfg.supabaseUrl}${path}`, {
+      method: body ? "POST" : "GET",
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error_description || data.msg || data.message || data.error || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  async function refreshSessionIfNeeded(force = false) {
+    if (!authSession?.access_token) return null;
+    const now = Math.floor(Date.now() / 1000);
+    const expiringSoon = authSession.expires_at && authSession.expires_at - now < 60;
+    if (!force && !expiringSoon) return authSession.access_token;
+    if (!authSession.refresh_token) return force ? null : authSession.access_token;
+
+    try {
+      const refreshed = await supabaseAuthRequest("/auth/v1/token?grant_type=refresh_token", {
+        refresh_token: authSession.refresh_token,
+      });
+      saveAuth(refreshed);
+      return authSession.access_token;
+    } catch (err) {
+      console.warn("Gagal menyegarkan sesi:", err);
+      return null;
+    }
+  }
+
+  async function authenticatedFetch(url, options = {}) {
+    let token = await refreshSessionIfNeeded(false);
+    if (!token) {
+      handleSessionExpired();
+      throw new Error("Sesi login sudah berakhir.");
+    }
+    const buildHeaders = (t) => ({ ...(options.headers || {}), Authorization: `Bearer ${t}` });
+    let res = await fetch(url, { ...options, headers: buildHeaders(token) });
+    if (res.status === 401) {
+      token = await refreshSessionIfNeeded(true);
+      if (!token) {
+        handleSessionExpired();
+        throw new Error("Sesi login sudah berakhir.");
+      }
+      res = await fetch(url, { ...options, headers: buildHeaders(token) });
+      if (res.status === 401) {
+        handleSessionExpired();
+        throw new Error("Sesi login sudah berakhir.");
+      }
+    }
+    return res;
+  }
+
+  function handleSessionExpired() {
+    stopListening({ send: false });
+    stopAira();
+    clearAuth();
+    messagesEl.textContent = "";
+    showAuthModal("Sesi login sudah berakhir. Silakan masuk kembali ya.");
+  }
+
+  async function handleAuthSubmit(e) {
+    e.preventDefault();
+    clearAuthFeedback();
+    const email = authEmail.value.trim();
+    const password = authPassword.value;
+    const displayName = authName.value.trim();
+
+    if (!email || password.length < 6) {
+      return showAuthFeedback("Isi email yang valid dan password minimal 6 karakter.");
+    }
+
+    authSubmit.disabled = true;
+    authSubmit.textContent = authMode === "register" ? "Mendaftarkan..." : "Memproses...";
+
+    try {
+      if (authMode === "register") {
+        const data = await supabaseAuthRequest("/auth/v1/signup", {
+          email,
+          password,
+          data: displayName ? { full_name: displayName, name: displayName } : {},
+        });
+        if (data.access_token && data.user) {
+          saveAuth(data);
+          hideAuthModal();
+          setEngineBadge(null);
+          await loadHistory();
+          textInput.focus({ preventScroll: true });
+        } else {
+          showAuthFeedback("Akun berhasil dibuat! Cek email kamu untuk verifikasi lalu masuk.", true);
+          setAuthMode("login");
+        }
+      } else {
+        const data = await supabaseAuthRequest("/auth/v1/token?grant_type=password", { email, password });
+        if (!data.access_token || !data.user) {
+          throw new Error("Respons login tidak lengkap.");
+        }
+        saveAuth(data);
+        authPassword.value = "";
+        hideAuthModal();
+        setEngineBadge(null);
+        await loadHistory();
+        textInput.focus({ preventScroll: true });
+      }
+    } catch (err) {
+      showAuthFeedback(friendlyAuthError(err?.message));
+    } finally {
+      authSubmit.disabled = false;
+      authSubmit.textContent = authMode === "register" ? "Buat Akun" : "Masuk";
+    }
+  }
+
+  async function handleLogout() {
+    stopListening({ send: false });
+    stopAira();
+    const token = authSession?.access_token;
+    if (token) {
+      try {
+        await supabaseAuthRequest("/auth/v1/logout", {}, token);
+      } catch { /* tetap lanjut bersihkan sesi lokal */ }
+    }
+    clearAuth();
+    messagesEl.textContent = "";
+    textInput.value = "";
+    clearNotice();
+    setEngineBadge(null);
+    setAuthMode("login");
+    showAuthModal();
   }
 
   // ---------- State & avatar ----------
@@ -90,14 +397,28 @@
   }
 
   // ---------- Pesan ----------
-  function addMessage(role, text, extraClass = "") {
+  function addMessage(role, text, extraClass = "", engineInfo = null) {
     const wrap = document.createElement("div");
     wrap.className = `msg ${role === "user" ? "user" : "aira"} ${extraClass}`.trim();
     if (role !== "user") {
+      const meta = document.createElement("div");
+      meta.className = "msg-meta";
       const author = document.createElement("span");
       author.className = "msg-author";
       author.textContent = "Aira";
-      wrap.append(author);
+      meta.append(author);
+
+      if (engineInfo?.engine && ENGINE_LABEL[engineInfo.engine]) {
+        const badge = document.createElement("span");
+        const isHermes = engineInfo.engine === "hermes";
+        badge.className = `msg-engine ${isHermes ? "is-hermes" : "is-fallback"}`;
+        badge.textContent = ENGINE_LABEL[engineInfo.engine];
+        if (engineInfo.fallbackReason) {
+          badge.title = FALLBACK_REASON_LABEL[engineInfo.fallbackReason] || engineInfo.fallbackReason;
+        }
+        meta.append(badge);
+      }
+      wrap.append(meta);
     }
     const bubble = document.createElement("div");
     bubble.className = "bubble";
@@ -111,7 +432,7 @@
   function addTyping() {
     const wrap = document.createElement("div");
     wrap.className = "msg aira typing";
-    wrap.innerHTML = '<span class="msg-author">Aira</span><div class="bubble"><i></i><i></i><i></i></div>';
+    wrap.innerHTML = '<div class="msg-meta"><span class="msg-author">Aira</span></div><div class="bubble"><i></i><i></i><i></i></div>';
     messagesEl.append(wrap);
     scrollToBottom();
     return wrap;
@@ -119,13 +440,21 @@
 
   async function loadHistory() {
     messagesEl.textContent = "";
+    if (!authSession?.user) return;
+    if (!sessionId) sessionId = getOrCreateUserSessionId(authSession.user.id);
     try {
-      const res = await fetch(`/api/chat?session_id=${encodeURIComponent(sessionId)}`);
+      const res = await authenticatedFetch(`/api/chat?session_id=${encodeURIComponent(sessionId)}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const { messages = [] } = await res.json();
+      const data = await res.json();
+      if (data.user?.name) {
+        userNameEl.textContent = data.user.name;
+        userAvatar.textContent = (data.user.name[0] || "A").toUpperCase();
+      }
+      const messages = data.messages || [];
       if (!messages.length) return addMessage("assistant", GREETING);
       for (const m of messages) addMessage(m.role, m.content);
     } catch (err) {
+      if (String(err?.message || "").includes("Sesi login")) return;
       console.warn("Gagal memuat riwayat:", err);
       addMessage("assistant", GREETING);
       notify("Riwayat obrolan belum bisa dimuat. Kamu tetap bisa ngobrol dengan Aira.");
@@ -348,6 +677,7 @@
   let reqId = 0; // penanda permintaan aktif; naik saat kirim pesan baru atau reset
 
   async function sendMessage(rawText) {
+    if (!authSession?.user) return showAuthModal();
     const text = String(rawText || "").trim();
     if (!text) return;
 
@@ -369,7 +699,7 @@
     activeTypingEl = typing;
 
     try {
-      const res = await fetch("/api/chat", {
+      const res = await authenticatedFetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: sessionId, message: text }),
@@ -382,7 +712,11 @@
       if (myReq !== reqId) return; // dibatalkan oleh stopAira / reset
       if (!res.ok || !data.reply) throw new Error(data.error || `HTTP ${res.status}`);
 
-      addMessage("assistant", data.reply);
+      setEngineBadge(data.engine, data.fallback_reason);
+      addMessage("assistant", data.reply, "", {
+        engine: data.engine,
+        fallbackReason: data.fallback_reason,
+      });
       busy = false; // user boleh langsung menyela saat Aira bicara
       if (voiceEnabled) await speak(data.reply);
       else setState("idle");
@@ -391,6 +725,7 @@
       if (activeTypingEl === typing) activeTypingEl = null;
       if (chatAbort === controller) chatAbort = null;
       if (myReq !== reqId || err?.name === "AbortError") return;
+      if (String(err?.message || "").includes("Sesi login")) return;
       console.error(err);
       addMessage("assistant", err.message || "Maaf, aku lagi kesulitan menjawab. Coba lagi ya.", "error");
       setState("idle");
@@ -429,6 +764,7 @@
   let micStarting = false;
 
   function startListening() {
+    if (!authSession?.user) return showAuthModal();
     if (state === "listening") return stopListening({ send: true });
     if (micStarting) return;
     // Auto-interrupt jika Aira masih berpikir atau berbicara
@@ -734,15 +1070,27 @@
   });
 
   resetBtn.addEventListener("click", () => {
+    if (!authSession?.user) return showAuthModal();
     stopListening({ send: false });
     stopAira();
     textInput.value = "";
     clearNotice();
     sessionId = generateId();
-    localStorage.setItem(SESSION_KEY, sessionId);
+    localStorage.setItem(sessionStorageKey(authSession.user.id), sessionId);
     messagesEl.textContent = "";
     addMessage("assistant", GREETING);
     textInput.focus();
+  });
+
+  logoutBtn.addEventListener("click", handleLogout);
+  tabLogin.addEventListener("click", () => setAuthMode("login"));
+  tabRegister.addEventListener("click", () => setAuthMode("register"));
+  authForm.addEventListener("submit", handleAuthSubmit);
+  pwToggle.addEventListener("click", () => {
+    const show = authPassword.type === "password";
+    authPassword.type = show ? "text" : "password";
+    pwToggle.textContent = show ? "Tutup" : "Lihat";
+    pwToggle.setAttribute("aria-label", show ? "Sembunyikan password" : "Tampilkan password");
   });
 
   function syncVoiceToggle() {
@@ -751,9 +1099,32 @@
   }
 
   // ---------- Init ----------
-  if (!SpeechRecognitionCtor && !canRecordAudio) micBtn.hidden = true;
-  if ("speechSynthesis" in window) speechSynthesis.getVoices(); // pancing pemuatan daftar suara
-  syncVoiceToggle();
-  setState("idle");
-  loadHistory();
+  async function init() {
+    if (!SpeechRecognitionCtor && !canRecordAudio) micBtn.hidden = true;
+    if ("speechSynthesis" in window) speechSynthesis.getVoices();
+    syncVoiceToggle();
+    setState("idle");
+
+    try {
+      await ensureConfig();
+    } catch (err) {
+      showAuthModal(err?.message || "Gagal memuat konfigurasi server.");
+      return;
+    }
+
+    if (authSession?.user) {
+      const validToken = await refreshSessionIfNeeded(false);
+      if (validToken) {
+        sessionId = getOrCreateUserSessionId(authSession.user.id);
+        hideAuthModal();
+        await loadHistory();
+        return;
+      }
+      clearAuth();
+    }
+
+    showAuthModal();
+  }
+
+  init();
 })();

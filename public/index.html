@@ -32,9 +32,15 @@
       <div class="identity">
         <h1 class="name">Aira</h1>
         <p class="tagline">Teman ngobrol yang selalu siap mendengarkan</p>
-        <div class="status" id="statusPill" role="status" aria-live="polite">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span class="status-text" id="statusText">Diam</span>
+        <div class="status-group">
+          <div class="status" id="statusPill" role="status" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="status-text" id="statusText">Diam</span>
+          </div>
+          <div class="engine-pill" id="enginePill" data-engine="unknown" title="Sumber mesin balasan terakhir">
+            <span class="engine-dot" aria-hidden="true"></span>
+            <span id="enginePillText">Menunggu obrolan</span>
+          </div>
         </div>
       </div>
     </aside>
@@ -60,6 +66,14 @@
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v4.5h-4.5" fill="none"/></svg>
             <span class="tool-label">Reset Obrolan</span>
           </button>
+          <div class="user-bar" id="userBar" hidden>
+            <span class="user-avatar" id="userAvatar" aria-hidden="true">A</span>
+            <span class="user-name" id="userName">Akun</span>
+            <button class="tool-btn logout-btn" id="logoutBtn" type="button" title="Keluar dari akun" aria-label="Keluar">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" fill="none"/></svg>
+              <span class="tool-label">Keluar</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -79,6 +93,48 @@
       </form>
     </section>
   </main>
+
+  <!-- Modal Login & Daftar (Supabase Auth) -->
+  <div class="auth-overlay" id="authOverlay" role="dialog" aria-modal="true" aria-labelledby="authTitle" hidden>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img class="auth-avatar" src="avatar-idle.jpg" alt="Aira" draggable="false" />
+        <div>
+          <h2 id="authTitle">Masuk ke Ruang Aira</h2>
+          <p class="auth-sub">Riwayat obrolan dan ingatan Aira tersimpan aman khusus untuk akunmu.</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs" role="tablist" aria-label="Pilih masuk atau daftar">
+        <button class="auth-tab is-active" id="tabLogin" type="button" role="tab" aria-selected="true">Masuk</button>
+        <button class="auth-tab" id="tabRegister" type="button" role="tab" aria-selected="false">Daftar</button>
+      </div>
+
+      <form class="auth-form" id="authForm" autocomplete="on">
+        <label class="auth-field" id="nameField" hidden>
+          <span>Nama panggilan</span>
+          <input class="auth-input" id="authName" type="text" name="name" placeholder="Misal: Bayu" maxlength="50" autocomplete="nickname" />
+        </label>
+
+        <label class="auth-field">
+          <span>Email</span>
+          <input class="auth-input" id="authEmail" type="email" name="email" placeholder="nama@email.com" required autocomplete="email" />
+        </label>
+
+        <label class="auth-field">
+          <span>Password</span>
+          <div class="password-wrap">
+            <input class="auth-input" id="authPassword" type="password" name="password" placeholder="Minimal 6 karakter" minlength="6" required autocomplete="current-password" />
+            <button class="pw-toggle" id="pwToggle" type="button" aria-label="Tampilkan password" title="Tampilkan password">Lihat</button>
+          </div>
+        </label>
+
+        <div class="auth-feedback" id="authFeedback" role="alert" hidden></div>
+
+        <button class="auth-submit" id="authSubmit" type="submit">Masuk</button>
+      </form>
+    </div>
+  </div>
 
   <audio id="ttsAudio" preload="auto" hidden></audio>
   <script src="app.js"></script>

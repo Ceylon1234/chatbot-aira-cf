@@ -1,21 +1,25 @@
 # Salin file ini menjadi .dev.vars lalu isi nilainya (JANGAN di-commit).
 # Untuk production, set sebagai Environment Variables / Secrets di Cloudflare Pages.
 
-# Supabase
+# Supabase (Auth + PostgreSQL + RLS)
 SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_ANON_KEY=sb_publishable_xxxxxxxxxxxxxxxxxxxxxxxx
 
-# Cloudflare AI Gateway
+# Cloudflare AI Gateway (jalur fallback saat Hermes offline / tidak diatur)
 CF_ACCOUNT_ID=your_cloudflare_account_id
 CF_GATEWAY_ID=your_ai_gateway_name
 CF_AIG_TOKEN=your_ai_gateway_auth_token
 
 # Google AI Studio (Gemini)
 GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-3.5-flash-lite
 
-# ElevenLabs
+# ElevenLabs (TTS & STT cadangan)
 ELEVENLABS_API_KEY=your_elevenlabs_api_key
 ELEVENLABS_VOICE_ID=your_elevenlabs_voice_id
 
-# Opsional. Default gemini-2.5-flash. Ganti jika model tidak tersedia untuk API key-mu.
-# GEMINI_MODEL=gemini-3.5-flash-lite
+# Opsional: Hermes Agent di InstaBox untuk memori jangka panjang persisten per user
+# Kosongkan HERMES_API_URL jika ingin langsung memakai jalur Cloudflare AI Gateway.
+# HERMES_API_URL=https://your-instabox-or-tunnel-url
+# HERMES_API_SECRET=nilai_sama_dengan_HERMES_API_SECRET_di_instabox
+# HERMES_TIMEOUT_MS=13500
