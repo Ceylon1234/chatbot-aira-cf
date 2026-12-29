@@ -117,13 +117,16 @@ def sqlite_fts5_supported() -> bool:
 
 def strip_for_speech(text: str) -> str:
     s = str(text or "")
-    # Buang baris metadata CLI hermes seperti "session_id: local-..." atau peringatan normalisasi model
+    # Buang baris metadata CLI hermes seperti "session_id: local-..." atau peringatan normalisasi model (termasuk yang ter-wrap)
+    s = re.sub(r"⚠?\s*Normalized model[\s\S]*?for\s+[a-z0-9_-]+\.?\s*", " ", s, flags=re.IGNORECASE)
     cleaned_lines = []
     for ln in s.splitlines():
         st = ln.strip()
         if re.match(r"^session_id\s*:", st, flags=re.IGNORECASE):
             continue
-        if st.startswith("Normalized model ") or "Normalized model '" in st:
+        if re.match(r"^for\s+gemini\.?$", st, flags=re.IGNORECASE):
+            continue
+        if "Normalized model" in st:
             continue
         cleaned_lines.append(ln)
     s = "\n".join(cleaned_lines)
